@@ -1,20 +1,25 @@
 {
   "name": "@frankxai/suno-mcp-server",
-  "version": "0.1.0",
-  "description": "MCP server for Suno AI music generation",
+  "version": "0.2.0",
+  "description": "MCP server for Suno AI music intelligence: live catalog stats, doctrine-forged packet arsenal, packet forging via Cloudflare Workers AI, and the measured songcraft doctrine",
   "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "bin": {
     "suno-mcp-server": "./dist/index.js"
   },
+  "files": ["dist", "README.md", "SCHEMA.md"],
   "scripts": {
     "build": "tsc",
-    "start": "node dist/index.js"
+    "test": "tsc && tsc -p tsconfig.test.json && node --test dist-test/contract.test.js",
+    "start": "node dist/index.js",
+    "start:http": "node dist/index.js --http --port 7318"
   },
+  "engines": { "node": ">=18.0.0" },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "typescript": "^5.3.3"
   },
-  "keywords": ["suno", "mcp", "music", "ai-music", "claude-code", "model-context-protocol"],
+  "keywords": ["suno", "mcp", "music", "ai-music", "claude-code", "model-context-protocol", "suno-prompt-engineering"],
   "author": "FrankX <frank@frankx.ai>",
   "license": "MIT",
   "repository": {

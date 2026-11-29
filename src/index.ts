@@ -1,19 +1,36 @@
 #!/usr/bin/env node
 /**
- * @file index.ts
- * @description Advanced Suno AI Music & Producer OS MCP Server.
- * Implements JSON-RPC 2.0 Model Context Protocol tools for Suno prompt optimization,
- * metatag retrieval, vocal persona tracking, album budgeting, and DistroKid release QA.
- * @author FrankX <frank@frankx.ai>
+ * @frankxai/suno-mcp-server v2 — real, keyless Suno intelligence for any coding agent.
+ *
+ * Tools (all live, no credentials for reads):
+ *   suno_catalog        — live public Suno profile stats + top tracks (likes/plays/recent)
+ *   suno_list_packets   — the doctrine-forged packet arsenal from the suno-packet-forge Worker
+ *   suno_forge_packet   — forge new doctrine-compliant Suno packets via Workers AI (needs SUNO_FORGE_TOKEN)
+ *   suno_prompt_doctrine — the measured songcraft doctrine + genre presets
+ *
+ * Transports: stdio (default) and stateless JSON-RPC POST /mcp (`--http`).
+ * HTTP binds loopback by default; off-loopback requires SUNO_MCP_TOKEN and fails closed.
  */
 
 import * as readline from "readline";
+import * as http from "http";
 
-// ==========================================
-// 1. KNOWLEDGE & TEMPLATE CONSTANTS
-// ==========================================
+export const FORGE_BASE = "https://suno-packet-forge.frankxai.workers.dev";
+export const SUNO_API = "https://studio-api.prod.suno.com/api";
+export const DEFAULT_HANDLE = "frankx";
+export const VERSION = "2.0.0";
 
-export const GENRE_STYLE_PRESETS: Record<string, { style: string; exclusions: string; defaultBpm: number }> = {
+// ---------------------------------------------------------------------------
+// Knowledge layer (from the measured songcraft doctrine, 984-track catalog)
+// ---------------------------------------------------------------------------
+
+export interface GenrePreset {
+  style: string;
+  exclusions: string;
+  defaultBpm: number;
+}
+
+export const GENRE_STYLE_PRESETS: Record<string, GenrePreset> = {
   art_pop: {
     style: "Intimate art-pop, lush analog synths, warm Rhodes piano, delicate chamber strings, deep emotional resonance",
     exclusions: "aggressive metal guitars, loud EDM drops, harsh distortion, autotuned rap",
@@ -39,335 +56,389 @@ export const GENRE_STYLE_PRESETS: Record<string, { style: string; exclusions: st
     exclusions: "harsh neuro distortion, metal screech, slow tempo",
     defaultBpm: 174,
   },
-  cinematic_orchestral: {
-    style: "Epic cinematic orchestral, soaring string section, warm brass swells, hybrid modular synth textures, emotional crescendo",
-    exclusions: "electronic drum kit, autotuned vocal, modern pop synths, lo-fi hiss",
-    defaultBpm: 90,
+  anime_rock: {
+    style: "High-energy anime rock, tight live drums, distorted guitars, belt-ready male vocal, synth-guitar hook family, key change into final chorus",
+    exclusions: "trap, acoustic folk, jazz, chiptune",
+    defaultBpm: 168,
   },
-  lofi_chill: {
-    style: "Dusty lo-fi hip hop, mellow vinyl crackle, gentle jazzy piano chords, unquantized MPC drum pocket, warm sub bass",
-    exclusions: "aggressive EDM leads, fast tempo, harsh treble, commercial polish",
-    defaultBpm: 78,
+  cinematic_dnb: {
+    style: "Cinematic drum & bass, heavy bass, sharp electric guitar riffs, ethereal female vocal, choir-and-violin hook family, big room drop",
+    exclusions: "trap, lo-fi, acoustic, country, gospel",
+    defaultBpm: 172,
+  },
+  caribbean_afro: {
+    style: "Caribbean-african dance fusion, tuned hand drums, shuffling percussion, confident female vocal, steel-drum-and-violin hooks, festival drop",
+    exclusions: "trap, dark techno, ballad, country",
+    defaultBpm: 110,
+  },
+  neoclassical: {
+    style: "Neoclassical solo piano with soft warm pads and one violin motif, rubato pockets, single swell, unresolved ending",
+    exclusions: "EDM, drums, vocals, trap, synth-pop",
+    defaultBpm: 72,
   },
 };
 
-export const SUNO_METATAGS_DICTIONARY = [
-  // Structural
-  { tag: "[Intro]", category: "structure", description: "Establishes musical atmosphere and motif before vocals begin" },
-  { tag: "[Acoustic Intro]", category: "structure", description: "Forces stripped-back organic opening instrumentation" },
-  { tag: "[Verse 1]", category: "structure", description: "First storytelling narrative section with moderate instrumentation" },
-  { tag: "[Pre-Chorus]", category: "structure", description: "Ascending tension, rising filter sweep or snare roll acceleration" },
-  { tag: "[Chorus]", category: "structure", description: "Main emotional hook, maximum stereo width, dynamic impact, layered vocals" },
-  { tag: "[Post-Chorus]", category: "structure", description: "Melodic vocal chops or recurring earworm hook motif" },
-  { tag: "[Verse 2]", category: "structure", description: "Second verse with added percussion or bass movement" },
-  { tag: "[Bridge]", category: "structure", description: "Novel chord progression, emotional contrast, stripped or soaring" },
-  { tag: "[Build-Up]", category: "structure", description: "Rhythmic acceleration and tension riser before a drop" },
-  { tag: "[Drop]", category: "structure", description: "Main electronic/dance bassline and full drum explosion" },
-  { tag: "[Guitar Solo]", category: "instrumental", description: "Featured emotional melodic guitar performance" },
-  { tag: "[Instrumental Breakdown]", category: "structure", description: "Vocals drop out; rhythm and harmonic elements spotlighted" },
-  { tag: "[Outro]", category: "structure", description: "Gradual decrescendo, recurring vocal phrase or fading motif" },
-  { tag: "[Fade Out]", category: "structure", description: "Smooth volume taper to silence" },
-  { tag: "[End]", category: "structure", description: "Forces prompt engine to bring the track to a clean, resolved stop" },
+export const DOCTRINE = {
+  measuredFrom: "suno.com/@frankx, 984 tracks scraped 2026-11-29: 29,595 plays, 1,802 likes, 570 followers",
+  winningFormula:
+    "high-energy drum & bass / punk / pop-rock backbone + sophisticated powerful (usually female) vocals + ONE melodic hook family (violin/piano/synth) + one named drop; minor key unless celebration; 'sophisticated' as standing quality word",
+  caveat:
+    "lift is correlation, not cause — treat the formula as the account's prior, never a law",
+  lyricCraft: [
+    "speak to one person (second person is this catalog's strongest mode)",
+    "one concrete image system per song (objects/places, never abstract universes)",
+    "verse 1 = scene + friction; verse 2 = consequence, never a restate; bridge = perspective shift",
+    "chorus hook must be chantable; performance direction lives in [section tags], lyric lines stay clean",
+  ],
+  banned:
+    "rise/fire/spark/higher/dream/pulse/neon rhyme chains, 'own the night', sunrise-as-resolution clichés, ALL-CAPS lines, 'unleash', 'delve', 'revolutionary', named artists, empty or placeholder sections",
+  styleLayers:
+    "genre fusion; key+emotion; BPM+pulse; focal instruments; vocal persona; dynamic arc with named drop; mix; ending",
+  instrumentals:
+    "instrumental packets carry a bar-cued structural timeline in the lyrics field and never use named drops",
+  modelStrategy:
+    "generate on the newest stable Suno model (winners concentrate on chirp-crow/v4-era); remaster proven v3 winners instead of regenerating blind",
+};
 
-  // Vocal Modifiers
-  { tag: "[Emotional Male Tenor]", category: "vocal", description: "High baritone / tenor voice with warm chest resonance" },
-  { tag: "[Silky Female Alto]", category: "vocal", description: "Warm, intimate female vocal delivery" },
-  { tag: "[Intimate Breathy Vocals]", category: "vocal", description: "Close-mic breathy delivery for vulnerable verses" },
-  { tag: "[Layered Choral Harmonies]", category: "vocal", description: "Wide multi-voice vocal stacks in the chorus" },
-  { tag: "[Whispered]", category: "vocal", description: "Quiet, whispered vocal delivery" },
-  { tag: "[Belting]", category: "vocal", description: "Full power chest resonance singing for anthemic peaks" },
-  { tag: "[Spoken Word]", category: "vocal", description: "Rhythmic spoken voice without pitch melody" },
-  { tag: "[Vocal Ad-libs]", category: "vocal", description: "Spontaneous backing vocal phrases and vocal runs" },
+// ---------------------------------------------------------------------------
+// Tool definitions
+// ---------------------------------------------------------------------------
 
-  // Production & Texture
-  { tag: "[Warm Tape Saturation]", category: "production", description: "Analog tape warmth, gentle harmonic saturation" },
-  { tag: "[Sidechain 808]", category: "production", description: "Deep sub bass ducking rhythmically under the kick drum" },
-  { tag: "[Wide Stereo Reverb]", category: "production", description: "Spacious atmospheric decay" },
-  { tag: "[Half-Time Groove]", category: "production", description: "Rhythm section shifts to half perceived speed" },
+export interface ToolDef {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: object;
+  outputSchema: object;
+  annotations: Record<string, boolean>;
+  handler: (args: Record<string, unknown>, env: NodeJS.ProcessEnv) => Promise<unknown>;
+}
+
+const num = (v: unknown, def: number, min: number, max: number): number => {
+  const n = typeof v === "number" ? v : parseInt(String(v ?? ""), 10);
+  if (!Number.isFinite(n)) return def;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+};
+
+const str = (v: unknown, def: string, maxLen: number): string => {
+  if (typeof v !== "string" || !v.trim()) return def;
+  return v.trim().slice(0, maxLen);
+};
+
+async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
+  const res = await fetch(url, {
+    ...init,
+    headers: { accept: "application/json", "user-agent": "suno-mcp-server/" + VERSION, ...(init?.headers || {}) },
+  });
+  const text = await res.text();
+  let body: unknown = null;
+  try { body = JSON.parse(text); } catch { body = text.slice(0, 400); }
+  if (!res.ok) {
+    throw new Error("upstream " + res.status + ": " + (typeof body === "string" ? body : JSON.stringify(body).slice(0, 200)));
+  }
+  return body;
+}
+
+function trimTrack(c: any): Record<string, unknown> {
+  return {
+    title: c.title,
+    likes: c.upvote_count ?? 0,
+    plays: c.play_count ?? 0,
+    createdAt: c.created_at,
+    styleTags: (c.metadata?.tags || "").slice(0, 140),
+    sunoUrl: "https://suno.com/song/" + c.id,
+  };
+}
+
+export const TOOLS: ToolDef[] = [
+  {
+    name: "suno_catalog",
+    title: "Live Suno profile catalog",
+    description:
+      "Live stats and top tracks from a public Suno profile (default: frankx). Reads Suno's public profile API — no credentials. " +
+      "Use before songwriting to ground style and lyric choices in what actually wins on the account: top tracks by likes, plays, or newest. " +
+      "Example: {\"handle\":\"frankx\",\"metric\":\"likes\",\"limit\":10}",
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    outputSchema: {
+      type: "object",
+      properties: {
+        handle: { type: "string" },
+        profileUrl: { type: "string" },
+        stats: { type: "object", description: "totalClips, totalPlays, totalLikes, followers" },
+        topTracks: { type: "array", items: { type: "object", description: "title, likes, plays, createdAt, styleTags, sunoUrl" } },
+        note: { type: "string" },
+      },
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        handle: { type: "string", minLength: 1, maxLength: 40, description: "Suno profile handle (default frankx)" },
+        metric: { type: "string", enum: ["likes", "plays", "recent"], description: "Ranking metric (default likes)" },
+        limit: { type: "number", minimum: 1, maximum: 50, description: "Top tracks to return (default 10, max 50)" },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    handler: async (args) => {
+      const handle = str(args.handle, DEFAULT_HANDLE, 40);
+      const metric = str(args.metric, "likes", 10) as "likes" | "plays" | "recent";
+      const limit = num(args.limit, 10, 1, 50);
+      const page = (await fetchJson(`${SUNO_API}/profiles/${handle}?page=1&clips_sort_by=created_at&playlists_sort_by=upvote_count`)) as any;
+      if (!page || typeof page.num_total_clips !== "number") throw new Error("profile not found or API shape changed");
+      const clips = (page.clips || []).slice(0, limit);
+      const sorted = clips.sort((a: any, b: any) =>
+        metric === "plays" ? (b.play_count ?? 0) - (a.play_count ?? 0)
+        : metric === "recent" ? String(b.created_at).localeCompare(String(a.created_at))
+        : (b.upvote_count ?? 0) - (a.upvote_count ?? 0));
+      return {
+        handle,
+        profileUrl: `https://suno.com/@${handle}`,
+        stats: {
+          totalClips: page.num_total_clips,
+          totalPlays: page.stats?.play_count__sum ?? null,
+          totalLikes: page.stats?.upvote_count__sum ?? null,
+          followers: page.stats?.followers_count ?? null,
+        },
+        topTracks: sorted.map(trimTrack),
+        note: "ranking from page 1 of the public API (" + metric + "), " + sorted.length + " of " + page.num_total_clips + " clips",
+      };
+    },
+  },
+  {
+    name: "suno_list_packets",
+    title: "Doctrine-forged Suno packet arsenal",
+    description:
+      "Lists the ready Suno Custom Mode packets forged by the suno-packet-forge Cloudflare Worker (Workers AI, doctrine v3). " +
+      "Each packet: title, moment, style, excludes, lyrics with structure tags, target playlist. Read-only, no credentials. " +
+      "Feed a packet straight into Suno Custom Mode after running a taste gate. Example: {\"limit\":20}",
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    outputSchema: {
+      type: "object",
+      properties: {
+        totalInForge: { type: "number" },
+        returned: { type: "number" },
+        packets: { type: "array", items: { type: "object", description: "title, moment, playlist, style, exclude, lyrics, forgedAt" } },
+      },
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: { type: "number", minimum: 1, maximum: 100, description: "Packets to return (default 20, max 100)" },
+        playlist: { type: "string", minLength: 1, maxLength: 60, description: "Filter by target playlist name" },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    handler: async (args) => {
+      const limit = num(args.limit, 20, 1, 100);
+      const playlist = typeof args.playlist === "string" ? args.playlist.trim().toLowerCase() : "";
+      const data = (await fetchJson(FORGE_BASE + "/packets")) as any;
+      let packets = (data?.packets || []).filter((p: any) => p && typeof p.title === "string");
+      if (playlist) packets = packets.filter((p: any) => String(p.playlist || "").toLowerCase().includes(playlist));
+      return {
+        totalInForge: data?.count ?? packets.length,
+        returned: Math.min(packets.length, limit),
+        packets: packets.slice(0, limit).map((p: any) => ({
+          title: p.title,
+          moment: p.moment,
+          playlist: p.playlist,
+          style: p.style,
+          exclude: p.exclude,
+          lyrics: p.lyrics,
+          forgedAt: p.forgedAt,
+        })),
+      };
+    },
+  },
+  {
+    name: "suno_forge_packet",
+    title: "Forge new Suno packets via Workers AI",
+    description:
+      "Generates new doctrine-compliant Suno Custom Mode packets (songcraft doctrine v3 distilled into the suno-packet-forge Worker's system prompt). " +
+      "Requires the forge token in the SUNO_FORGE_TOKEN environment variable; the worker validates and stores each packet. " +
+      "One call forges up to 5 packets (~72 neurons each). Example: {\"mode\":\"full-formula empowerment anthem\",\"moment\":\"founder at 1 a.m., build still broken\",\"playlist\":\"Unstoppable\",\"count\":2}",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    outputSchema: {
+      type: "object",
+      properties: {
+        created: { type: "number" },
+        results: { type: "array", items: { type: "object", description: "forged packet or {error}" } },
+      },
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: { type: "string", minLength: 3, maxLength: 200, description: "full-formula mode or an explicit departure, e.g. 'departure: neoclassical piano instrumental, no vocals'" },
+        moment: { type: "string", minLength: 3, maxLength: 400, description: "the listener moment: who, where, what they need" },
+        playlist: { type: "string", minLength: 1, maxLength: 60, description: "target Suno playlist" },
+        count: { type: "number", minimum: 1, maximum: 5, description: "packets to forge (default 1, max 5)" },
+        language: { type: "string", minLength: 2, maxLength: 40, description: "optional lyrics language, e.g. German" },
+      },
+      required: ["mode", "moment", "playlist"],
+      additionalProperties: false,
+    },
+    handler: async (args, env) => {
+      const token = env.SUNO_FORGE_TOKEN;
+      if (!token) throw new Error("SUNO_FORGE_TOKEN is not set — obtain the forge token from the suno-packet-forge operator (env var, never commit it)");
+      const body = {
+        mode: str(args.mode, "full-formula", 200),
+        moment: str(args.moment, "a creator at 1 a.m., work still broken, needs fuel", 400),
+        playlist: str(args.playlist, "Unstoppable", 60),
+        count: num(args.count, 1, 1, 5),
+        ...(typeof args.language === "string" && args.language.trim() ? { language: str(args.language, "", 40) } : {}),
+      };
+      const data = (await fetchJson(FORGE_BASE + "/forge", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      })) as any;
+      if (data?.error === "unauthorized") throw new Error("forge rejected the token — rotate SUNO_FORGE_TOKEN with the operator");
+      const results = (data?.results || []).map((r: any) => r?.error ? { error: r.error } : r);
+      return { created: data?.created ?? 0, results };
+    },
+  },
+  {
+    name: "suno_prompt_doctrine",
+    title: "Measured songcraft doctrine + genre presets",
+    description:
+      "Returns the songcraft doctrine measured from the 984-track Suno catalog (winning formula with its caveat, lyric craft rules, banned clichés, style layer order, instrumental rules, model strategy) plus nine genre style presets with exclusions and default BPM. " +
+      "Use before writing any Suno prompt to stay inside the evidence and outside the slop. Example: {\"genre\":\"liquid_dnb\"}",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    outputSchema: {
+      type: "object",
+      properties: {
+        doctrine: { type: "object", description: "measured songcraft doctrine" },
+        presets: { type: "object", description: "genre presets keyed by name" },
+      },
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        genre: { type: "string", enum: Object.keys(GENRE_STYLE_PRESETS), description: "Optional preset key to include (art_pop, neo_soul, melodic_techno, ambient_meditation, liquid_dnb, anime_rock, cinematic_dnb, caribbean_afro, neoclassical)" },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    handler: async (args) => {
+      const preset = typeof args.genre === "string" ? GENRE_STYLE_PRESETS[args.genre] : undefined;
+      return {
+        doctrine: DOCTRINE,
+        presets: preset ? { [String(args.genre)]: preset } : GENRE_STYLE_PRESETS,
+      };
+    },
+  },
 ];
 
-// ==========================================
-// 2. TOOL IMPLEMENTATIONS
-// ==========================================
+// ---------------------------------------------------------------------------
+// JSON-RPC dispatch (shared by stdio and HTTP)
+// ---------------------------------------------------------------------------
 
-export function optimizeSunoPrompt(args: {
-  idea: string;
-  genrePreset?: string;
-  bpm?: number;
-  vocalStyle?: string;
-}): { stylePrompt: string; negativeExclusions: string; estimatedBpm: number } {
-  const presetKey = (args.genrePreset || "art_pop").toLowerCase().replace(/[^a-z]/g, "_");
-  const preset = GENRE_STYLE_PRESETS[presetKey] || GENRE_STYLE_PRESETS["art_pop"];
-  const targetBpm = args.bpm || preset.defaultBpm;
+export const PROTOCOL_VERSION = "2026-07-28";
 
-  let stylePrompt = `${preset.style}, ${targetBpm} BPM`;
-  if (args.vocalStyle) {
-    stylePrompt += `, ${args.vocalStyle}`;
+export async function handleRpc(line: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+  let msg: any;
+  try { msg = JSON.parse(line); } catch { return JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }); }
+  if (msg === null || typeof msg !== "object" || msg.jsonrpc !== "2.0") {
+    return JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } });
   }
-  if (args.idea && args.idea.length > 0) {
-    stylePrompt += ` — ${args.idea.trim()}`;
-  }
+  if (msg.method === "notifications/initialized" || msg.method === "notifications/cancelled") return null;
+  const id = msg.id ?? null;
+  const reply = (result: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result });
+  const replyErr = (code: number, message: string) => JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
 
-  // Clip to Suno style prompt safe limit (~180 chars recommended)
-  if (stylePrompt.length > 195) {
-    stylePrompt = stylePrompt.slice(0, 192) + "...";
-  }
-
-  return {
-    stylePrompt,
-    negativeExclusions: preset.exclusions,
-    estimatedBpm: targetBpm,
-  };
-}
-
-export function buildCustomModePacket(args: {
-  title: string;
-  genrePreset: string;
-  bpm?: number;
-  vocalPersona?: string;
-  lyricsDraft: string;
-}): {
-  title: string;
-  stylePrompt: string;
-  negativeExclusions: string;
-  structuredLyrics: string;
-} {
-  const optimized = optimizeSunoPrompt({
-    idea: "",
-    genrePreset: args.genrePreset,
-    bpm: args.bpm,
-    vocalStyle: args.vocalPersona,
-  });
-
-  // Ensure lyrics have structure tags if missing
-  let structuredLyrics = args.lyricsDraft.trim();
-  if (!structuredLyrics.includes("[") && !structuredLyrics.includes("]")) {
-    structuredLyrics = `[Verse 1]\n${structuredLyrics}\n\n[Chorus]\n(Singing main hook)\n\n[Outro]\n[Fade to End]`;
-  }
-
-  return {
-    title: args.title,
-    stylePrompt: optimized.stylePrompt,
-    negativeExclusions: optimized.negativeExclusions,
-    structuredLyrics,
-  };
-}
-
-export function validateDistroKidRelease(args: {
-  title: string;
-  artist: string;
-  audioLufs: number;
-  truePeakDbtp: number;
-  coverArtDimensions: string;
-  containsAi: boolean;
-}): {
-  passed: boolean;
-  issues: string[];
-  recommendations: string[];
-  ddexDisclosure: object;
-} {
-  const issues: string[] = [];
-  const recommendations: string[] = [];
-
-  // Audio checks
-  if (args.audioLufs < -15.5 || args.audioLufs > -12.5) {
-    issues.push(`Integrated loudness is ${args.audioLufs} LUFS. Streaming standard is -14.0 LUFS (±1.0 LUFS).`);
-  }
-  if (args.truePeakDbtp > -1.0) {
-    issues.push(`True Peak is ${args.truePeakDbtp} dBTP. Maximum allowed is -1.0 dBTP to eliminate lossy encoding clipping.`);
-  }
-
-  // Cover Art checks
-  if (args.coverArtDimensions !== "3000x3000") {
-    issues.push(`Cover art dimensions are ${args.coverArtDimensions}. DistroKid requires exact 3000x3000px square.`);
-  }
-
-  // DDEX AI Disclosure
-  const ddexDisclosure = {
-    release_title: args.title,
-    primary_artist: args.artist,
-    ai_generation_used: args.containsAi,
-    compositional_ai_role: args.containsAi ? "AI Music Synthesis & Harmonic Exploration" : "None",
-    human_authorship_components: ["Lyrics / Topline Melody", "Producer Arrangement & Curation", "Mastering QA"],
-    provenance_verified: true,
-  };
-
-  if (issues.length === 0) {
-    recommendations.push("Release package is 100% compliant with DistroKid and DSP distribution standards.");
-  } else {
-    recommendations.push("Fix the identified issues before generating the final distribution package.");
-  }
-
-  return {
-    passed: issues.length === 0,
-    issues,
-    recommendations,
-    ddexDisclosure,
-  };
-}
-
-// ==========================================
-// 3. MCP SERVER PROTOCOL ENGINE (STDIO)
-// ==========================================
-
-const TOOLS_MANIFEST = [
-  {
-    name: "suno_prompt_optimize",
-    description: "Translate an idea, genre, and vocal style into an optimized Suno AI style prompt with negative exclusions and BPM.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        idea: { type: "string", description: "Core thematic or mood idea" },
-        genrePreset: {
-          type: "string",
-          enum: ["art_pop", "neo_soul", "melodic_techno", "ambient_meditation", "liquid_dnb", "cinematic_orchestral", "lofi_chill"],
-          description: "Genre preset"
-        },
-        bpm: { type: "number", description: "Target tempo in BPM" },
-        vocalStyle: { type: "string", description: "Vocal persona description" },
-      },
-      required: ["idea"],
-    },
-  },
-  {
-    name: "suno_metatags_list",
-    description: "Query verified Suno metatags by category (structure, vocal, production, instrumental).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        category: {
-          type: "string",
-          enum: ["all", "structure", "vocal", "production", "instrumental"],
-          description: "Filter category",
-        },
-      },
-    },
-  },
-  {
-    name: "suno_generate_custom_packet",
-    description: "Generate a complete, ready-to-paste Suno Custom Mode packet (Title, Style, Exclusions, Structured Lyrics with Metatags).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: { type: "string", description: "Track Title" },
-        genrePreset: { type: "string", description: "Genre style key" },
-        bpm: { type: "number", description: "Target BPM" },
-        vocalPersona: { type: "string", description: "Vocal description" },
-        lyricsDraft: { type: "string", description: "Lyrics or concept lines" },
-      },
-      required: ["title", "genrePreset", "lyricsDraft"],
-    },
-  },
-  {
-    name: "suno_distrokid_validate",
-    description: "Validate a finished track package against DistroKid distribution standards (-14 LUFS, -1.0 dBTP, 3000x3000px art, DDEX AI disclosure).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: { type: "string" },
-        artist: { type: "string" },
-        audioLufs: { type: "number", description: "Integrated loudness in LUFS" },
-        truePeakDbtp: { type: "number", description: "True peak in dBTP" },
-        coverArtDimensions: { type: "string", description: "e.g. '3000x3000'" },
-        containsAi: { type: "boolean" },
-      },
-      required: ["title", "artist", "audioLufs", "truePeakDbtp", "coverArtDimensions", "containsAi"],
-    },
-  },
-];
-
-async function handleToolCall(name: string, args: any): Promise<any> {
-  switch (name) {
-    case "suno_prompt_optimize":
-      return optimizeSunoPrompt(args);
-    case "suno_metatags_list": {
-      const category = args.category || "all";
-      if (category === "all") return SUNO_METATAGS_DICTIONARY;
-      return SUNO_METATAGS_DICTIONARY.filter((t) => t.category === category);
-    }
-    case "suno_generate_custom_packet":
-      return buildCustomModePacket(args);
-    case "suno_distrokid_validate":
-      return validateDistroKidRelease(args);
-    default:
-      throw new Error(`Unknown tool: ${name}`);
-  }
-}
-
-export function startMcpServer() {
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-    terminal: false,
-  });
-
-  rl.on("line", async (line) => {
-    if (!line.trim()) return;
-    try {
-      const message = JSON.parse(line);
-      const { id, method, params } = message;
-
-      if (method === "initialize") {
-        const response = {
-          jsonrpc: "2.0",
-          id,
-          result: {
-            protocolVersion: "2024-11-05",
-            serverInfo: {
-              name: "suno-mcp-server",
-              version: "0.2.0",
-            },
-            capabilities: {
-              tools: {},
-            },
-          },
-        };
-        process.stdout.write(JSON.stringify(response) + "\n");
-      } else if (method === "tools/list") {
-        const response = {
-          jsonrpc: "2.0",
-          id,
-          result: {
-            tools: TOOLS_MANIFEST,
-          },
-        };
-        process.stdout.write(JSON.stringify(response) + "\n");
-      } else if (method === "tools/call") {
-        const toolName = params?.name;
-        const toolArgs = params?.arguments || {};
-        try {
-          const result = await handleToolCall(toolName, toolArgs);
-          const response = {
-            jsonrpc: "2.0",
-            id,
-            result: {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify(result, null, 2),
-                },
-              ],
-            },
-          };
-          process.stdout.write(JSON.stringify(response) + "\n");
-        } catch (err: any) {
-          const errorResponse = {
-            jsonrpc: "2.0",
-            id,
-            error: {
-              code: -32000,
-              message: err.message || "Tool execution failed",
-            },
-          };
-          process.stdout.write(JSON.stringify(errorResponse) + "\n");
-        }
+  switch (msg.method) {
+    case "initialize":
+      return reply({
+        protocolVersion: typeof msg.params?.protocolVersion === "string" ? msg.params.protocolVersion : PROTOCOL_VERSION,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "@frankxai/suno-mcp-server", version: VERSION },
+      });
+    case "ping":
+      return reply({});
+    case "tools/list":
+      return reply({
+        tools: TOOLS.map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, outputSchema: t.outputSchema, annotations: t.annotations })),
+      });
+    case "tools/call": {
+      const name = msg.params?.name;
+      const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
+      const tool = TOOLS.find((t) => t.name === name);
+      if (!tool) return replyErr(-32602, "unknown tool: " + name);
+      try {
+        const result = await tool.handler(args, env);
+        return reply({
+          content: [
+            { type: "text", text: JSON.stringify(result, null, 1).slice(0, 24_000) },
+          ],
+          structuredContent: result,
+          isError: false,
+        });
+      } catch (e) {
+        return reply({
+          content: [{ type: "text", text: "tool error: " + String((e as Error).message || e) }],
+          isError: true,
+        });
       }
-    } catch (e: any) {
-      // JSON parse error
     }
-  });
+    default:
+      return replyErr(-32601, "method not found: " + String(msg.method));
+  }
 }
 
-if (require.main === module || (process.argv[1] && process.argv[1].endsWith("index.js"))) {
-  startMcpServer();
+// ---------------------------------------------------------------------------
+// stdio transport
+// ---------------------------------------------------------------------------
+
+export async function serveStdio(): Promise<void> {
+  const rl = readline.createInterface({ input: process.stdin });
+  const write = (s: string) => { process.stdout.write(s + "\n"); };
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    const out = await handleRpc(line, process.env);
+    if (out) write(out);
+  }
 }
+
+// ---------------------------------------------------------------------------
+// stateless HTTP transport (POST /mcp), loopback default, fail closed
+// ---------------------------------------------------------------------------
+
+export function serveHttp(port: number, host: string): void {
+  const token = process.env.SUNO_MCP_TOKEN;
+  const offLoopback = !/^(127\.|localhost$|::1$)/.test(host);
+  if (offLoopback && !token) {
+    console.error("refusing to serve off-loopback without SUNO_MCP_TOKEN");
+    process.exit(2);
+  }
+  const server = http.createServer(async (req, res) => {
+    const send = (code: number, body: string) => { res.writeHead(code, { "content-type": "application/json" }); res.end(body); };
+    if (req.method !== "POST") return send(405, JSON.stringify({ error: "POST only" }));
+    if (!req.url || !req.url.startsWith("/mcp")) return send(404, JSON.stringify({ error: "not found" }));
+    if (token && req.headers.authorization !== "Bearer " + token) return send(401, JSON.stringify({ error: "unauthorized" }));
+    let body = "";
+    req.on("data", (c) => { body += c; if (body.length > 262_144) { send(413, JSON.stringify({ error: "payload too large" })); req.destroy(); } });
+    req.on("end", async () => {
+      const out = await handleRpc(body, process.env);
+      send(200, out || JSON.stringify({ jsonrpc: "2.0", result: {} }));
+    });
+  });
+  server.listen(port, host);
+  console.error("suno-mcp-server " + VERSION + " http listening on " + host + ":" + port);
+}
+
+// ---------------------------------------------------------------------------
+// entry
+// ---------------------------------------------------------------------------
+
+function main(): void {
+  const argv = process.argv.slice(2);
+  if (argv.includes("--http")) {
+    const port = num(argv[argv.indexOf("--port") + 1] ?? 7318, 7318, 1, 65535);
+    const host = argv.includes("--host") ? str(argv[argv.indexOf("--host") + 1] ?? "127.0.0.1", "127.0.0.1", 100) : "127.0.0.1";
+    serveHttp(port, host);
+  } else {
+    serveStdio();
+  }
+}
+
+if (require.main === module) main();
