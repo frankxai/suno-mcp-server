@@ -56,12 +56,14 @@ args = ["-y", "@frankxai/suno-mcp-server"]
 
 OpenCode / any stdio MCP client: point the server command at `npx @frankxai/suno-mcp-server`.
 
-Streamable HTTP (stateless POST /mcp, loopback by default; off-loopback requires `SUNO_MCP_TOKEN`
-and fails closed):
+Streamable HTTP (stateless POST /mcp; **always requires `SUNO_MCP_TOKEN`, even on loopback** — it gates
+local callers and blocks cross-origin POSTs; requests with an `Origin` header are refused, non-JSON
+content types get `415`, non-POST gets `405`, oversized payloads get `413`):
 
 ```bash
-npx @frankxai/suno-mcp-server --http --port 7318
+SUNO_MCP_TOKEN=$(openssl rand -hex 16) npx @frankxai/suno-mcp-server --http --port 7318
 curl -X POST http://127.0.0.1:7318/mcp \
+  -H "authorization: Bearer $SUNO_MCP_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
@@ -84,8 +86,11 @@ curl -X POST http://127.0.0.1:7318/mcp \
   machine except those calls.
 - `suno_forge_packet` needs `SUNO_FORGE_TOKEN` (the forge Worker's bearer token). Never commit it;
   env only. Rotate with `wrangler secret put FORGE_TOKEN --name suno-packet-forge`.
-- HTTP transport binds `127.0.0.1` by default. Binding off-loopback without `SUNO_MCP_TOKEN`
-  refuses to start; wrong token gets `401`; non-POST gets `405`; oversized payloads get `413`.
+- HTTP transport always requires `SUNO_MCP_TOKEN` (any random string), refuses cross-origin
+  requests, requires JSON content types, and binds `127.0.0.1` by default. Without the token it
+  refuses to start — a local process or browser page cannot spend your forge credits.
+- Upstream fetches are timeout-bounded (15 s) and size-capped (1 MB). Upstream titles, tags and
+  packet text are untrusted source content; the catalog tool says so in every response.
 - Zero runtime dependencies (supply chain = npm, typescript, and nothing else at run time).
 
 ## Status

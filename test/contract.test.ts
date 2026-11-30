@@ -39,6 +39,29 @@ test("unknown tool errors with -32602", async () => {
   assert.equal(out.error.code, -32602);
 });
 
+test("unknown notifications get no response", async () => {
+  assert.equal(await handleRpc(JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: {} }), {}), null);
+  assert.equal(await handleRpc(JSON.stringify({ jsonrpc: "2.0", method: "resources/subscribe", params: {} }), {}), null);
+});
+
+test("initialize echoes any well-formed client revision, clamps malformed ones", async () => {
+  const echo = JSON.parse((await handleRpc(JSON.stringify({ jsonrpc: "2.0", id: 9, method: "initialize", params: { protocolVersion: "2025-06-18" } }), {})) as string);
+  assert.equal(echo.result.protocolVersion, "2025-06-18");
+  const newer = JSON.parse((await handleRpc(JSON.stringify({ jsonrpc: "2.0", id: 10, method: "initialize", params: { protocolVersion: "2025-11-25" } }), {})) as string);
+  assert.equal(newer.result.protocolVersion, "2025-11-25", "newer SDK revisions must interoperate, not be refused");
+  const clamp = JSON.parse((await handleRpc(JSON.stringify({ jsonrpc: "2.0", id: 11, method: "initialize", params: { protocolVersion: "banana" } }), {})) as string);
+  assert.equal(clamp.result.protocolVersion, "2026-07-28");
+});
+
+test("tools/call validates arguments against the schema with a fix hint", async () => {
+  const out = JSON.parse((await rpc("tools/call", { name: "suno_forge_packet", arguments: { mode: "x" } }, 11)) as string);
+  assert.equal(out.result.isError, true);
+  assert.match(out.result.content[0].text, /missing required argument: moment/);
+  const bad = JSON.parse((await rpc("tools/call", { name: "suno_catalog", arguments: { metric: "nope" } }, 12)) as string);
+  assert.equal(bad.result.isError, true);
+  assert.match(bad.result.content[0].text, /must be one of/);
+});
+
 test("unknown method errors with -32601", async () => {
   const out = JSON.parse((await rpc("resources/list")) as string);
   assert.equal(out.error.code, -32601);
@@ -95,12 +118,18 @@ test("stdio transport: spawn, initialize, tools/list, exit", async () => {
   });
 });
 
-test("schema sanity: enums and bounds present", () => {
+test("schema sanity: enums, bounds and required present", () => {
   const forge = TOOLS.find((t) => t.name === "suno_forge_packet")!;
-  assert.deepEqual(forge.inputSchema, forge.inputSchema);
+  assert.equal((forge.inputSchema as any).additionalProperties, false);
+  assert.deepEqual((forge.inputSchema as any).required, ["mode", "moment", "playlist"]);
+  assert.equal((forge.inputSchema as any).properties.count.maximum, 5);
   const catalog = TOOLS.find((t) => t.name === "suno_catalog")!;
   const props = (catalog.inputSchema as any).properties;
   assert.deepEqual(props.metric.enum, ["likes", "plays", "recent"]);
   assert.equal(props.limit.maximum, 50);
+  for (const t of TOOLS) {
+    assert.ok((t as any).annotations && typeof (t as any).annotations.readOnlyHint === "boolean", t.name + " missing readOnlyHint");
+    assert.equal((t as any).outputSchema.type, "object");
+  }
   assert.equal(TOOLS.length, 4);
 });
